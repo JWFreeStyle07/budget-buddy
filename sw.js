@@ -11,7 +11,7 @@
  * Bump CACHE_VERSION when deploying a new build so users get fresh files.
  */
 
-const CACHE_VERSION  = 'v1.0.0';
+const CACHE_VERSION  = 'v1.1.0';
 const CACHE_NAME     = `budget-buddy-${CACHE_VERSION}`;
 
 // Files that must be cached for the app to work offline
@@ -25,6 +25,7 @@ const APP_SHELL = [
   './js/periods.js',
   './js/budget.js',
   './js/export.js',
+  './js/goals.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',

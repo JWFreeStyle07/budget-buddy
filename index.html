@@ -29,7 +29,7 @@
 </div>
 
 <!-- ══════════════════════════════════════════════════════════════
-     APP SHELL  (hidden until DB is ready)
+     APP SHELL
 ════════════════════════════════════════════════════════════════ -->
 <div id="app-shell" class="hidden" role="main">
 
@@ -94,6 +94,15 @@
     <div id="expense-list" aria-live="polite"></div>
   </section>
 
+  <!-- ── Savings Goals ─────────────────────────────────────────── -->
+  <section class="section" aria-label="Savings goals">
+    <div class="section-header-row">
+      <div class="section-title">Savings Goals</div>
+      <button class="btn-add-inline" id="btn-add-goal" aria-label="Add savings goal">＋ Add Goal</button>
+    </div>
+    <div id="goals-list" aria-live="polite"></div>
+  </section>
+
 </div><!-- /#app-shell -->
 
 
@@ -142,12 +151,22 @@
         </div>
       </div>
 
-      <!-- Category -->
+      <!-- Category — combobox: type anything or tap a chip -->
       <div class="form-group">
-        <label class="form-label" for="input-category">Category</label>
-        <select class="form-select" id="input-category" required aria-required="true">
-          <!-- Populated by ui.js -->
-        </select>
+        <label class="form-label" for="input-category-text">Category</label>
+        <input
+          class="form-input"
+          id="input-category-text"
+          type="text"
+          placeholder="e.g. Coffee, Rent, Gas…"
+          maxlength="50"
+          required
+          aria-required="true"
+          autocomplete="off"
+        />
+        <div class="category-chips" id="category-chips" aria-label="Quick-pick categories">
+          <!-- Chips injected by ui.js -->
+        </div>
       </div>
 
       <!-- Date -->
@@ -175,6 +194,74 @@
       </div>
 
       <button type="submit" class="btn btn-primary" id="submit-btn">Add Expense</button>
+    </form>
+  </div>
+</div>
+
+
+<!-- ══════════════════════════════════════════════════════════════
+     GOAL MODAL
+════════════════════════════════════════════════════════════════ -->
+<div id="goal-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="goal-modal-title" aria-hidden="true">
+  <div id="goal-modal-overlay" tabindex="-1"></div>
+
+  <div class="modal-sheet">
+    <div class="modal-drag-handle" aria-hidden="true"></div>
+
+    <div class="modal-header">
+      <h2 class="modal-title" id="goal-modal-title">New Savings Goal</h2>
+      <button class="modal-close" id="goal-modal-close" aria-label="Close">✕</button>
+    </div>
+
+    <form id="goal-form" novalidate autocomplete="off">
+      <input type="hidden" id="input-goal-id" />
+
+      <!-- Goal name -->
+      <div class="form-group">
+        <label class="form-label" for="input-goal-name">What are you saving for?</label>
+        <input
+          class="form-input"
+          id="input-goal-name"
+          type="text"
+          placeholder="e.g. Motorcycle, Laptop, Vacation…"
+          maxlength="80"
+          required
+          aria-required="true"
+        />
+      </div>
+
+      <!-- Target amount -->
+      <div class="form-group">
+        <label class="form-label" for="input-goal-amount">Target Amount</label>
+        <div class="amount-wrapper">
+          <span class="amount-prefix" aria-hidden="true">₱</span>
+          <input
+            class="form-input"
+            id="input-goal-amount"
+            type="number"
+            inputmode="decimal"
+            min="0.01"
+            step="0.01"
+            placeholder="0.00"
+            required
+            aria-required="true"
+          />
+        </div>
+      </div>
+
+      <!-- Target date -->
+      <div class="form-group">
+        <label class="form-label" for="input-goal-date">Target Date</label>
+        <input
+          class="form-input"
+          id="input-goal-date"
+          type="date"
+          required
+          aria-required="true"
+        />
+      </div>
+
+      <button type="submit" class="btn btn-primary" id="goal-submit-btn">Create Goal</button>
     </form>
   </div>
 </div>
@@ -266,9 +353,6 @@
 <div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
 
-<!-- ══════════════════════════════════════════════════════════════
-     SCRIPTS  (ES module; defer is implicit for type=module)
-════════════════════════════════════════════════════════════════ -->
 <script type="module" src="./js/app.js"></script>
 
 </body>

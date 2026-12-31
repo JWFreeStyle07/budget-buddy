@@ -1,22 +1,21 @@
 /**
  * ui.js — All DOM rendering for Budget Buddy
- *
- * This module owns every element that gets re-rendered when state changes.
- * It is intentionally side-effect-only: it reads state and writes the DOM.
- * Business logic stays in store.js / budget.js / periods.js.
  */
 
-import { store }                                from './store.js';
+import { store }                                  from './store.js';
 import { formatPeso, parsePesoCentavos,
-         computeBudgetStatus }                  from './budget.js';
+         computeBudgetStatus }                    from './budget.js';
 import { periodBounds, periodLabel, toDateString,
          todayString, today, fromDateString,
-         isCurrentPeriod }                      from './periods.js';
+         isCurrentPeriod }                        from './periods.js';
 import { exportJSON, exportCSV, parseImportFile } from './export.js';
+import { computeSavingsSchedule, timeLeftLabel }  from './goals.js';
 
-// ─── category config ────────────────────────────────────────────────────────
+// ─── default category suggestions ──────────────────────────────────────────
+// These are shown as quick-pick chips in the expense form.
+// The user can also type anything they want.
 
-export const CATEGORIES = [
+export const DEFAULT_CATEGORIES = [
   { id: 'Food',           emoji: '🍚' },
   { id: 'Transportation', emoji: '🚌' },
   { id: 'School',         emoji: '📚' },
@@ -37,7 +36,11 @@ export const CATEGORY_COLORS = {
 };
 
 function catEmoji(id) {
-  return CATEGORIES.find(c => c.id === id)?.emoji ?? '📦';
+  return DEFAULT_CATEGORIES.find(c => c.id === id)?.emoji ?? '🏷️';
+}
+
+function catColor(id) {
+  return CATEGORY_COLORS[id] || '#6b7280';
 }
 
 // ─── DOM refs ───────────────────────────────────────────────────────────────
@@ -63,6 +66,7 @@ export function render(state) {
   renderPeriodNav(state);
   renderCategoryBreakdown(state);
   renderExpenseList(state);
+  renderGoalsList(state);
 }
 
 // ─── header ─────────────────────────────────────────────────────────────────
@@ -75,7 +79,6 @@ function renderHeader(state) {
 // ─── summary cards ──────────────────────────────────────────────────────────
 
 function renderSummaryCards(state) {
-  // Always show today + current month regardless of period view
   _renderTodayTotal(state);
   _renderMonthTotal(state);
 }
@@ -83,15 +86,12 @@ function renderSummaryCards(state) {
 function _renderTodayTotal(state) {
   const el = $('today-total');
   if (!el) return;
-  // Filter from full list that match today (day view may already match)
-  const ts = todayString();
-  const total = state.expenses
-    .filter(e => e.date === ts)
-    .reduce((s, e) => s + e.amountCentavos, 0);
-
-  // If the period IS today, show the period total; otherwise it's decorative
+  const ts    = todayString();
   const isDay = state.periodType === 'day' && isCurrentPeriod('day', state.periodAnchor);
-  el.textContent = formatPeso(isDay ? state.expenses.reduce((s,e)=>s+e.amountCentavos,0) : total);
+  const total = isDay
+    ? state.expenses.reduce((s, e) => s + e.amountCentavos, 0)
+    : state.expenses.filter(e => e.date === ts).reduce((s, e) => s + e.amountCentavos, 0);
+  el.textContent = formatPeso(total);
 }
 
 function _renderMonthTotal(state) {
@@ -99,14 +99,13 @@ function _renderMonthTotal(state) {
   if (!el) return;
   const isMonth = state.periodType === 'month' && isCurrentPeriod('month', state.periodAnchor);
   if (isMonth) {
-    el.textContent = formatPeso(state.expenses.reduce((s,e)=>s+e.amountCentavos,0));
+    el.textContent = formatPeso(state.expenses.reduce((s, e) => s + e.amountCentavos, 0));
   } else {
-    // Fetch from the period that IS the current month asynchronously
     const { start, end } = periodBounds('month', today());
     import('./db.js').then(m => m.default.getExpensesByDateRange(
       toDateString(start), toDateString(end)
     )).then(exps => {
-      el.textContent = formatPeso(exps.reduce((s,e)=>s+e.amountCentavos,0));
+      el.textContent = formatPeso(exps.reduce((s, e) => s + e.amountCentavos, 0));
     });
   }
 }
@@ -124,36 +123,28 @@ function renderBudgetBar(state) {
 
   wrap.classList.remove('hidden');
 
-  // Always compute budget against the current calendar month's data
   const { start, end } = periodBounds('month', today());
   import('./db.js').then(m => m.default.getExpensesByDateRange(
     toDateString(start), toDateString(end)
   )).then(exps => {
     const status = computeBudgetStatus(state.monthlyBudget, exps);
+    const bar    = $('budget-bar-fill');
+    const label  = $('budget-label');
+    const badge  = $('budget-badge');
+    const pct    = Math.min(status.usedFraction * 100, 100).toFixed(1);
 
-    const bar   = $('budget-bar-fill');
-    const label = $('budget-label');
-    const badge = $('budget-badge');
-
-    const pct = Math.min(status.usedFraction * 100, 100).toFixed(1);
     if (bar) {
       bar.style.width = `${pct}%`;
       bar.className   = 'budget-bar-fill' +
-        (status.isOver    ? ' over'    :
-         status.isWarning ? ' warning' : '');
-    }
-
-    if (label) {
-      if (status.isOver) {
-        label.textContent = `Over by ${formatPeso(Math.abs(status.remainingCentavos))}`;
-      } else {
-        label.textContent = `${formatPeso(status.remainingCentavos)} remaining of ${formatPeso(status.budgetCentavos)}`;
-      }
-    }
-
-    if (badge) {
-      badge.className  = 'budget-badge' +
         (status.isOver ? ' over' : status.isWarning ? ' warning' : '');
+    }
+    if (label) {
+      label.textContent = status.isOver
+        ? `Over by ${formatPeso(Math.abs(status.remainingCentavos))}`
+        : `${formatPeso(status.remainingCentavos)} remaining of ${formatPeso(status.budgetCentavos)}`;
+    }
+    if (badge) {
+      badge.className   = 'budget-badge' + (status.isOver ? ' over' : status.isWarning ? ' warning' : '');
       badge.textContent = `${pct}%`;
     }
   });
@@ -165,16 +156,12 @@ function renderPeriodNav(state) {
   const label = $('period-label');
   if (label) label.textContent = periodLabel(state.periodType, state.periodAnchor);
 
-  // Active tab highlight
   document.querySelectorAll('.period-tab').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.period === state.periodType);
   });
 
-  // Hide "next" button when already at or beyond current period
   const nextBtn = $('period-next');
-  if (nextBtn) {
-    nextBtn.disabled = isCurrentPeriod(state.periodType, state.periodAnchor);
-  }
+  if (nextBtn) nextBtn.disabled = isCurrentPeriod(state.periodType, state.periodAnchor);
 }
 
 // ─── category breakdown ─────────────────────────────────────────────────────
@@ -190,23 +177,21 @@ function renderCategoryBreakdown(state) {
     return;
   }
 
-  // Aggregate by category
   const map = {};
   for (const e of state.expenses) {
     map[e.category] = (map[e.category] || 0) + e.amountCentavos;
   }
 
-  // Sort descending
   const sorted = Object.entries(map).sort((a, b) => b[1] - a[1]);
 
   container.innerHTML = sorted.map(([cat, cents]) => {
     const pct   = ((cents / total) * 100).toFixed(1);
-    const color = CATEGORY_COLORS[cat] || '#6b7280';
+    const color = catColor(cat);
     return `
       <div class="cat-row">
         <div class="cat-label">
           <span class="cat-emoji">${catEmoji(cat)}</span>
-          <span class="cat-name">${cat}</span>
+          <span class="cat-name">${_escapeHtml(cat)}</span>
           <span class="cat-pct">${pct}%</span>
         </div>
         <div class="cat-bar-bg">
@@ -233,7 +218,6 @@ function renderExpenseList(state) {
     return;
   }
 
-  // Group by date
   const groups = {};
   for (const e of state.expenses) {
     if (!groups[e.date]) groups[e.date] = [];
@@ -243,7 +227,7 @@ function renderExpenseList(state) {
   const html = Object.entries(groups)
     .sort((a, b) => b[0].localeCompare(a[0]))
     .map(([date, items]) => {
-      const dayTotal = items.reduce((s, e) => s + e.amountCentavos, 0);
+      const dayTotal  = items.reduce((s, e) => s + e.amountCentavos, 0);
       const dateLabel = _formatDateLabel(date);
 
       const rows = items.map(e => `
@@ -251,14 +235,14 @@ function renderExpenseList(state) {
           <div class="expense-left">
             <span class="expense-emoji">${catEmoji(e.category)}</span>
             <div class="expense-info">
-              <span class="expense-category">${e.category}</span>
+              <span class="expense-category">${_escapeHtml(e.category)}</span>
               ${e.note ? `<span class="expense-note">${_escapeHtml(e.note)}</span>` : ''}
             </div>
           </div>
           <div class="expense-right">
             <span class="expense-amount">${formatPeso(e.amountCentavos)}</span>
             <div class="expense-actions">
-              <button class="btn-icon edit-btn" data-id="${e.id}" aria-label="Edit expense" title="Edit">✏️</button>
+              <button class="btn-icon edit-btn"   data-id="${e.id}" aria-label="Edit expense"   title="Edit">✏️</button>
               <button class="btn-icon delete-btn" data-id="${e.id}" aria-label="Delete expense" title="Delete">🗑️</button>
             </div>
           </div>
@@ -277,47 +261,117 @@ function renderExpenseList(state) {
   container.innerHTML = html;
 }
 
+// ─── goals list ─────────────────────────────────────────────────────────────
+
+export function renderGoalsList(state) {
+  const container = $('goals-list');
+  if (!container) return;
+
+  if (!state.goals || state.goals.length === 0) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <span class="empty-icon">🎯</span>
+        <p>No savings goals yet.</p>
+        <p class="empty-hint">Tap <strong>+ Add Goal</strong> to create one.</p>
+      </div>`;
+    return;
+  }
+
+  container.innerHTML = state.goals.map(goal => {
+    const schedule = computeSavingsSchedule(goal.targetCentavos, goal.targetDate);
+    const label    = timeLeftLabel(goal.targetDate);
+
+    if (schedule.isReached) {
+      return `
+        <div class="goal-card goal-reached" data-id="${goal.id}">
+          <div class="goal-header">
+            <span class="goal-name">🎉 ${_escapeHtml(goal.name)}</span>
+            <div class="goal-actions">
+              <button class="btn-icon edit-goal-btn"   data-id="${goal.id}" aria-label="Edit goal"   title="Edit">✏️</button>
+              <button class="btn-icon delete-goal-btn" data-id="${goal.id}" aria-label="Delete goal" title="Delete">🗑️</button>
+            </div>
+          </div>
+          <div class="goal-target">${formatPeso(goal.targetCentavos)}</div>
+          <div class="goal-reached-label">Target date reached!</div>
+        </div>`;
+    }
+
+    return `
+      <div class="goal-card" data-id="${goal.id}">
+        <div class="goal-header">
+          <span class="goal-name">🎯 ${_escapeHtml(goal.name)}</span>
+          <div class="goal-actions">
+            <button class="btn-icon edit-goal-btn"   data-id="${goal.id}" aria-label="Edit goal"   title="Edit">✏️</button>
+            <button class="btn-icon delete-goal-btn" data-id="${goal.id}" aria-label="Delete goal" title="Delete">🗑️</button>
+          </div>
+        </div>
+
+        <div class="goal-target-row">
+          <span class="goal-target-label">Target</span>
+          <span class="goal-target-amount">${formatPeso(goal.targetCentavos)}</span>
+        </div>
+
+        <div class="goal-date-row">
+          <span class="goal-date-label">📅 ${goal.targetDate}</span>
+          <span class="goal-time-left">${label}</span>
+        </div>
+
+        <div class="goal-schedule">
+          <div class="goal-schedule-item">
+            <span class="goal-schedule-value">${formatPeso(schedule.daily)}</span>
+            <span class="goal-schedule-unit">/ day</span>
+          </div>
+          <div class="goal-schedule-divider"></div>
+          <div class="goal-schedule-item">
+            <span class="goal-schedule-value">${formatPeso(schedule.weekly)}</span>
+            <span class="goal-schedule-unit">/ week</span>
+          </div>
+          <div class="goal-schedule-divider"></div>
+          <div class="goal-schedule-item">
+            <span class="goal-schedule-value">${formatPeso(schedule.monthly)}</span>
+            <span class="goal-schedule-unit">/ month</span>
+          </div>
+        </div>
+
+        <div class="goal-days-left">${schedule.daysLeft} days to go</div>
+      </div>`;
+  }).join('');
+}
+
 // ─── expense form (modal) ───────────────────────────────────────────────────
 
 export function openExpenseModal(expense = null) {
-  const modal    = $('expense-modal');
-  const title    = $('modal-title');
-  const form     = $('expense-form');
-  const amtIn    = $('input-amount');
-  const catIn    = $('input-category');
-  const dateIn   = $('input-date');
-  const noteIn   = $('input-note');
-  const idIn     = $('input-id');
+  const modal     = $('expense-modal');
+  const title     = $('modal-title');
+  const form      = $('expense-form');
+  const amtIn     = $('input-amount');
+  const dateIn    = $('input-date');
+  const noteIn    = $('input-note');
+  const idIn      = $('input-id');
   const submitBtn = $('submit-btn');
+  const catInput  = $('input-category-text');
 
   if (!modal) return;
 
-  // Populate category options
-  const catSel = $('input-category');
-  if (catSel && !catSel.options.length) {
-    for (const c of CATEGORIES) {
-      const opt   = document.createElement('option');
-      opt.value   = c.id;
-      opt.textContent = `${c.emoji} ${c.id}`;
-      catSel.appendChild(opt);
-    }
-  }
+  _buildCategoryChips();
 
   if (expense) {
-    title.textContent   = 'Edit Expense';
+    title.textContent     = 'Edit Expense';
     submitBtn.textContent = 'Save Changes';
-    amtIn.value  = (expense.amountCentavos / 100).toFixed(2);
-    catIn.value  = expense.category;
-    dateIn.value = expense.date;
-    noteIn.value = expense.note || '';
-    idIn.value   = expense.id;
+    amtIn.value           = (expense.amountCentavos / 100).toFixed(2);
+    dateIn.value          = expense.date;
+    noteIn.value          = expense.note || '';
+    idIn.value            = expense.id;
+    if (catInput) catInput.value = expense.category;
+    _setActiveChip(expense.category);
   } else {
-    title.textContent   = 'Add Expense';
+    title.textContent     = 'Add Expense';
     submitBtn.textContent = 'Add Expense';
     form.reset();
     dateIn.value = todayString();
     idIn.value   = '';
-    if (catSel) catSel.value = 'Food';
+    if (catInput) catInput.value = 'Food';
+    _setActiveChip('Food');
   }
 
   modal.classList.remove('hidden');
@@ -331,6 +385,47 @@ export function closeExpenseModal() {
   modal.classList.add('hidden');
   modal.setAttribute('aria-hidden', 'true');
   store.cancelEditing();
+}
+
+// ─── goal form (modal) ──────────────────────────────────────────────────────
+
+export function openGoalModal(goal = null) {
+  const modal     = $('goal-modal');
+  const title     = $('goal-modal-title');
+  const form      = $('goal-form');
+  const nameIn    = $('input-goal-name');
+  const amtIn     = $('input-goal-amount');
+  const dateIn    = $('input-goal-date');
+  const idIn      = $('input-goal-id');
+  const submitBtn = $('goal-submit-btn');
+
+  if (!modal) return;
+
+  if (goal) {
+    title.textContent     = 'Edit Goal';
+    submitBtn.textContent = 'Save Changes';
+    nameIn.value          = goal.name;
+    amtIn.value           = (goal.targetCentavos / 100).toFixed(2);
+    dateIn.value          = goal.targetDate;
+    idIn.value            = goal.id;
+  } else {
+    title.textContent     = 'New Savings Goal';
+    submitBtn.textContent = 'Create Goal';
+    form.reset();
+    idIn.value = '';
+  }
+
+  modal.classList.remove('hidden');
+  modal.setAttribute('aria-hidden', 'false');
+  nameIn.focus();
+}
+
+export function closeGoalModal() {
+  const modal = $('goal-modal');
+  if (!modal) return;
+  modal.classList.add('hidden');
+  modal.setAttribute('aria-hidden', 'true');
+  store.cancelEditingGoal();
 }
 
 // ─── settings panel ─────────────────────────────────────────────────────────
@@ -360,7 +455,7 @@ function _populateSettingsForm() {
   if (themeIn)  themeIn.value  = theme;
 }
 
-// ─── toast notifications ────────────────────────────────────────────────────
+// ─── toast ───────────────────────────────────────────────────────────────────
 
 let _toastTimer;
 
@@ -377,10 +472,10 @@ export function showToast(message, type = 'info') {
 
 export function confirm(message) {
   return new Promise(resolve => {
-    const dialog  = $('confirm-dialog');
-    const msgEl   = $('confirm-message');
-    const yesBtn  = $('confirm-yes');
-    const noBtn   = $('confirm-no');
+    const dialog = $('confirm-dialog');
+    const msgEl  = $('confirm-message');
+    const yesBtn = $('confirm-yes');
+    const noBtn  = $('confirm-no');
 
     if (!dialog) { resolve(window.confirm(message)); return; }
 
@@ -395,7 +490,6 @@ export function confirm(message) {
       noBtn.removeEventListener('click',  onNo);
       resolve(result);
     }
-
     function onYes() { cleanup(true);  }
     function onNo()  { cleanup(false); }
 
@@ -404,22 +498,55 @@ export function confirm(message) {
   });
 }
 
+// ─── category combobox helpers ───────────────────────────────────────────────
+
+let _chipsBuilt = false;
+
+function _buildCategoryChips() {
+  const container = $('category-chips');
+  if (!container || _chipsBuilt) return;
+  _chipsBuilt = true;
+
+  for (const c of DEFAULT_CATEGORIES) {
+    const btn = document.createElement('button');
+    btn.type          = 'button';
+    btn.className     = 'cat-chip';
+    btn.dataset.cat   = c.id;
+    btn.textContent   = `${c.emoji} ${c.id}`;
+    btn.addEventListener('click', () => {
+      const inp = $('input-category-text');
+      if (inp) inp.value = c.id;
+      _setActiveChip(c.id);
+    });
+    container.appendChild(btn);
+  }
+
+  // Sync chips when user types a custom value
+  const inp = $('input-category-text');
+  inp?.addEventListener('input', () => _setActiveChip(inp.value));
+}
+
+function _setActiveChip(value) {
+  document.querySelectorAll('.cat-chip').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.cat === value);
+  });
+}
+
 // ─── private helpers ────────────────────────────────────────────────────────
 
 function _formatDateLabel(dateStr) {
-  const d   = fromDateString(dateStr);
-  const t   = today();
+  const d    = fromDateString(dateStr);
+  const t    = today();
   const diff = Math.round((d - t) / 86400000);
   if (diff === 0)  return 'Today';
   if (diff === -1) return 'Yesterday';
-
   return d.toLocaleDateString('en-PH', {
-    weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'
+    weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
   });
 }
 
 function _escapeHtml(str) {
-  return str
+  return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

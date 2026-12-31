@@ -1,18 +1,17 @@
 /**
  * store.js — Application state for Budget Buddy
  *
- * This is a simple reactive store. Components call store.subscribe() to get
- * notified when state changes, then read store.state to build the UI.
- *
  * State shape:
  * {
- *   expenses        : Expense[]        // all expenses for the current view period
+ *   expenses        : Expense[]
  *   periodType      : 'day'|'week'|'month'|'year'
- *   periodAnchor    : Date             // any date within the current period
- *   monthlyBudget   : number|null      // centavos; null = not set
+ *   periodAnchor    : Date
+ *   monthlyBudget   : number|null      // centavos
  *   theme           : 'light'|'dark'|'auto'
  *   loading         : boolean
- *   editingExpense  : Expense|null     // expense currently being edited
+ *   editingExpense  : Expense|null
+ *   goals           : Goal[]
+ *   editingGoal     : Goal|null
  * }
  */
 
@@ -29,6 +28,8 @@ const _state = {
   theme:          'auto',
   loading:        true,
   editingExpense: null,
+  goals:          [],
+  editingGoal:    null,
 };
 
 // ─── subscribers ───────────────────────────────────────────────────────────
@@ -42,13 +43,8 @@ function _notify() {
 // ─── public API ────────────────────────────────────────────────────────────
 
 export const store = {
-  // Read-only snapshot of current state
   get state() { return { ..._state }; },
 
-  /**
-   * Register a callback that fires whenever state changes.
-   * Returns an unsubscribe function.
-   */
   subscribe(fn) {
     _listeners.add(fn);
     return () => _listeners.delete(fn);
@@ -59,7 +55,6 @@ export const store = {
   async init() {
     await db.init();
 
-    // Load persisted settings
     const budget = await db.getSetting('monthlyBudgetCentavos');
     const theme  = await db.getSetting('theme');
     const ptype  = await db.getSetting('periodType');
@@ -70,7 +65,11 @@ export const store = {
 
     _state.loading = false;
 
-    await store.loadPeriodExpenses();
+    // Load expenses and goals in parallel
+    await Promise.all([
+      store.loadPeriodExpenses(),
+      store.loadGoals(),
+    ]);
   },
 
   // ── expense CRUD ─────────────────────────────────────────────────────────
@@ -95,7 +94,7 @@ export const store = {
 
   async setPeriodType(type) {
     _state.periodType   = type;
-    _state.periodAnchor = today(); // reset to current period
+    _state.periodAnchor = today();
     await db.setSetting('periodType', type);
     await store.loadPeriodExpenses();
   },
@@ -111,7 +110,6 @@ export const store = {
       toDateString(start),
       toDateString(end),
     );
-    // Sort most-recent first
     expenses.sort((a, b) => {
       if (b.date !== a.date) return b.date.localeCompare(a.date);
       return new Date(b.createdAt) - new Date(a.createdAt);
@@ -142,7 +140,7 @@ export const store = {
     _notify();
   },
 
-  // ── editing ──────────────────────────────────────────────────────────────
+  // ── expense editing ──────────────────────────────────────────────────────
 
   startEditing(expense) {
     _state.editingExpense = expense;
@@ -159,5 +157,41 @@ export const store = {
   async importData(records) {
     await db.replaceAllExpenses(records);
     await store.loadPeriodExpenses();
+  },
+
+  // ── goals CRUD ───────────────────────────────────────────────────────────
+
+  async loadGoals() {
+    const goals = await db.getAllGoals();
+    // Sort by target date ascending
+    goals.sort((a, b) => a.targetDate.localeCompare(b.targetDate));
+    _state.goals = goals;
+    _notify();
+  },
+
+  async addGoal({ name, targetCentavos, targetDate }) {
+    await db.addGoal({ name, targetCentavos, targetDate });
+    await store.loadGoals();
+  },
+
+  async updateGoal(goal) {
+    await db.updateGoal(goal);
+    _state.editingGoal = null;
+    await store.loadGoals();
+  },
+
+  async deleteGoal(id) {
+    await db.deleteGoal(id);
+    await store.loadGoals();
+  },
+
+  startEditingGoal(goal) {
+    _state.editingGoal = goal;
+    _notify();
+  },
+
+  cancelEditingGoal() {
+    _state.editingGoal = null;
+    _notify();
   },
 };
