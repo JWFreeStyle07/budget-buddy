@@ -211,6 +211,7 @@ function _wireGoalsList() {
   document.getElementById('goals-list')?.addEventListener('click', async (e) => {
     const editBtn   = e.target.closest('.edit-goal-btn');
     const deleteBtn = e.target.closest('.delete-goal-btn');
+    const checkRow  = e.target.closest('.goal-check-row');
 
     if (editBtn) {
       const id   = Number(editBtn.dataset.id);
@@ -222,10 +223,29 @@ function _wireGoalsList() {
       const id   = Number(deleteBtn.dataset.id);
       const goal = store.state.goals.find(g => g.id === id);
       if (!goal) return;
-
       const ok = await uiConfirm(`Delete the goal "${goal.name}"?`);
       if (ok) { await store.deleteGoal(id); showToast('Goal deleted.', 'info'); }
     }
+
+    if (checkRow && !editBtn && !deleteBtn) {
+      const goalId    = Number(checkRow.dataset.goalId);
+      const periodKey = checkRow.dataset.periodKey;
+      if (!goalId || !periodKey) return;
+      const isNowChecked = await store.toggleCheckin(goalId, periodKey);
+      showToast(isNowChecked ? 'Saved ✓ marked!' : 'Unchecked.', isNowChecked ? 'success' : 'info');
+    }
+  });
+
+  // Also handle keyboard activation on check rows (Enter / Space)
+  document.getElementById('goals-list')?.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const checkRow = e.target.closest('.goal-check-row');
+    if (!checkRow) return;
+    e.preventDefault();
+    const goalId    = Number(checkRow.dataset.goalId);
+    const periodKey = checkRow.dataset.periodKey;
+    if (!goalId || !periodKey) return;
+    await store.toggleCheckin(goalId, periodKey);
   });
 }
 

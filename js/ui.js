@@ -9,7 +9,8 @@ import { periodBounds, periodLabel, toDateString,
          todayString, today, fromDateString,
          isCurrentPeriod }                        from './periods.js';
 import { exportJSON, exportCSV, parseImportFile } from './export.js';
-import { computeSavingsSchedule, timeLeftLabel }  from './goals.js';
+import { computeSavingsSchedule, timeLeftLabel,
+         currentPeriodKey, recentPeriodKeys }     from './goals.js';
 
 // ─── default category suggestions ──────────────────────────────────────────
 // These are shown as quick-pick chips in the expense form.
@@ -296,6 +297,9 @@ export function renderGoalsList(state) {
         </div>`;
     }
 
+    // Build checklist rows for day, week, month
+    const checklist = _buildChecklist(goal, schedule, state);
+
     return `
       <div class="goal-card" data-id="${goal.id}">
         <div class="goal-header">
@@ -334,8 +338,52 @@ export function renderGoalsList(state) {
         </div>
 
         <div class="goal-days-left">${schedule.daysLeft} days to go</div>
+
+        ${checklist}
       </div>`;
   }).join('');
+}
+
+function _buildChecklist(goal, schedule, state) {
+  // Show three sections: daily (last 7), weekly (last 8), monthly (last 8)
+  const frequencies = [
+    { freq: 'day',   amount: schedule.daily,   label: 'Daily savings' },
+    { freq: 'week',  amount: schedule.weekly,  label: 'Weekly savings' },
+    { freq: 'month', amount: schedule.monthly, label: 'Monthly savings' },
+  ];
+
+  const sections = frequencies.map(({ freq, amount, label }) => {
+    const periods = recentPeriodKeys(freq, goal.createdAt, freq === 'day' ? 7 : 8);
+    if (periods.length === 0) return '';
+
+    const checkedCount = periods.filter(p => store.isChecked(goal.id, p.key)).length;
+
+    const rows = periods.map(({ key, label: periodLabel }) => {
+      const checked = store.isChecked(goal.id, key);
+      return `
+        <div class="goal-check-row ${checked ? 'checked' : ''}"
+             data-goal-id="${goal.id}"
+             data-period-key="${_escapeHtml(key)}"
+             role="checkbox"
+             aria-checked="${checked}"
+             tabindex="0">
+          <span class="goal-check-box" aria-hidden="true">${checked ? '✓' : ''}</span>
+          <span class="goal-check-label">${_escapeHtml(periodLabel)}</span>
+          <span class="goal-check-amount">${formatPeso(amount)}</span>
+        </div>`;
+    }).join('');
+
+    return `
+      <div class="goal-checklist-freq" data-freq="${freq}">
+        <div class="goal-checklist-title">${label} — ${formatPeso(amount)}</div>
+        <div class="goal-checklist-items">${rows}</div>
+        <div class="goal-checklist-progress">
+          <strong>${checkedCount}</strong> of ${periods.length} periods saved
+        </div>
+      </div>`;
+  });
+
+  return `<div class="goal-checklist">${sections.join('')}</div>`;
 }
 
 // ─── expense form (modal) ───────────────────────────────────────────────────

@@ -1,21 +1,20 @@
 /**
  * db.js — IndexedDB wrapper for Budget Buddy
  *
- * Schema v2
+ * Schema v3
  *   expenses  : { id (auto), amountCentavos, category, date (YYYY-MM-DD), note, createdAt }
- *   settings  : key-value store  (e.g. monthlyBudgetCentavos, theme)
+ *   settings  : key-value store
  *   goals     : { id (auto), name, targetCentavos, targetDate (YYYY-MM-DD), createdAt }
- *
- * All public functions return Promises so callers can await them.
- * The module exposes a single `db` object; call db.init() once at startup.
+ *   checkins  : { id (auto), goalId, periodKey (e.g. "2025-06-30|day"), checkedAt }
  */
 
 const DB_NAME    = 'BudgetBuddyDB';
-const DB_VERSION = 2;          // ← bumped from 1 to 2 to add goals store
+const DB_VERSION = 3;          // bumped from 2 → 3 for checkins store
 
 const STORE_EXPENSES = 'expenses';
 const STORE_SETTINGS = 'settings';
 const STORE_GOALS    = 'goals';
+const STORE_CHECKINS = 'checkins';
 
 let _db = null;
 
@@ -51,6 +50,20 @@ function init() {
           keyPath: 'id',
           autoIncrement: true,
         });
+      }
+
+      // v3 — checkins store
+      if (oldVer < 3 && !db.objectStoreNames.contains(STORE_CHECKINS)) {
+        const ci = db.createObjectStore(STORE_CHECKINS, {
+          keyPath: 'id',
+          autoIncrement: true,
+        });
+        // Index on goalId so we can fetch all checkins for a goal quickly
+        ci.createIndex('goalId',    'goalId',    { unique: false });
+        // Index on periodKey for fast single-period lookups
+        ci.createIndex('periodKey', 'periodKey', { unique: false });
+        // Compound: goalId + periodKey should be unique (one check per period per goal)
+        ci.createIndex('goal_period', ['goalId', 'periodKey'], { unique: true });
       }
     };
 
@@ -177,6 +190,77 @@ function getAllGoals() {
   return _wrap(_tx(STORE_GOALS).getAll());
 }
 
+// ─── checkins ──────────────────────────────────────────────────────────────
+
+/**
+ * periodKey format: "YYYY-MM-DD|day"  / "YYYY-Www|week" / "YYYY-MM|month"
+ * This uniquely identifies one savings period for one goal.
+ */
+
+/**
+ * Toggle a check-in: add it if absent, remove it if present.
+ * Returns true if it is now checked, false if unchecked.
+ */
+function toggleCheckin(goalId, periodKey) {
+  return new Promise((resolve, reject) => {
+    const tx    = _db.transaction(STORE_CHECKINS, 'readwrite');
+    const store = tx.objectStore(STORE_CHECKINS);
+    const index = store.index('goal_period');
+    const req   = index.get([goalId, periodKey]);
+
+    req.onsuccess = () => {
+      if (req.result) {
+        // Already checked — remove it
+        store.delete(req.result.id);
+        tx.oncomplete = () => resolve(false);
+      } else {
+        // Not checked — add it
+        store.add({ goalId, periodKey, checkedAt: new Date().toISOString() });
+        tx.oncomplete = () => resolve(true);
+      }
+    };
+    req.onerror = () => reject(req.error);
+    tx.onerror  = () => reject(tx.error);
+  });
+}
+
+/**
+ * Get all checked periodKeys for a given goalId.
+ */
+function getCheckinsByGoal(goalId) {
+  return new Promise((resolve, reject) => {
+    const index = _tx(STORE_CHECKINS).index('goalId');
+    const req   = index.getAll(IDBKeyRange.only(goalId));
+    req.onsuccess = () => resolve(req.result.map(r => r.periodKey));
+    req.onerror   = () => reject(req.error);
+  });
+}
+
+/**
+ * Get ALL checkins (for export/import).
+ */
+function getAllCheckins() {
+  return _wrap(_tx(STORE_CHECKINS).getAll());
+}
+
+/**
+ * Delete all checkins for a goal (called when goal is deleted).
+ */
+function deleteCheckinsByGoal(goalId) {
+  return new Promise((resolve, reject) => {
+    const tx    = _db.transaction(STORE_CHECKINS, 'readwrite');
+    const store = tx.objectStore(STORE_CHECKINS);
+    const index = store.index('goalId');
+    const req   = index.getAll(IDBKeyRange.only(goalId));
+    req.onsuccess = () => {
+      for (const r of req.result) store.delete(r.id);
+      tx.oncomplete = () => resolve();
+    };
+    req.onerror = () => reject(req.error);
+    tx.onerror  = () => reject(tx.error);
+  });
+}
+
 // ─── public API ────────────────────────────────────────────────────────────
 
 const db = {
@@ -197,6 +281,11 @@ const db = {
   updateGoal,
   deleteGoal,
   getAllGoals,
+  // checkins
+  toggleCheckin,
+  getCheckinsByGoal,
+  getAllCheckins,
+  deleteCheckinsByGoal,
 };
 
 export default db;

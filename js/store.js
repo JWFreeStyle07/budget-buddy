@@ -30,6 +30,7 @@ const _state = {
   editingExpense: null,
   goals:          [],
   editingGoal:    null,
+  checkins:       {},   // { [goalId]: Set<periodKey> }
 };
 
 // ─── subscribers ───────────────────────────────────────────────────────────
@@ -69,8 +70,7 @@ export const store = {
     await Promise.all([
       store.loadPeriodExpenses(),
       store.loadGoals(),
-    ]);
-  },
+    ]);  },
 
   // ── expense CRUD ─────────────────────────────────────────────────────────
 
@@ -163,9 +163,17 @@ export const store = {
 
   async loadGoals() {
     const goals = await db.getAllGoals();
-    // Sort by target date ascending
     goals.sort((a, b) => a.targetDate.localeCompare(b.targetDate));
     _state.goals = goals;
+
+    // Reload all checkins for every goal
+    const checkins = {};
+    await Promise.all(goals.map(async g => {
+      const keys = await db.getCheckinsByGoal(g.id);
+      checkins[g.id] = new Set(keys);
+    }));
+    _state.checkins = checkins;
+
     _notify();
   },
 
@@ -182,6 +190,9 @@ export const store = {
 
   async deleteGoal(id) {
     await db.deleteGoal(id);
+    await db.deleteCheckinsByGoal(id);
+    // Remove from checkins map
+    delete _state.checkins[id];
     await store.loadGoals();
   },
 
@@ -193,5 +204,24 @@ export const store = {
   cancelEditingGoal() {
     _state.editingGoal = null;
     _notify();
+  },
+
+  // ── checkins ─────────────────────────────────────────────────────────────
+
+  async toggleCheckin(goalId, periodKey) {
+    const isNowChecked = await db.toggleCheckin(goalId, periodKey);
+    // Update in-memory set without a full reload for instant UI feedback
+    if (!_state.checkins[goalId]) _state.checkins[goalId] = new Set();
+    if (isNowChecked) {
+      _state.checkins[goalId].add(periodKey);
+    } else {
+      _state.checkins[goalId].delete(periodKey);
+    }
+    _notify();
+    return isNowChecked;
+  },
+
+  isChecked(goalId, periodKey) {
+    return !!(_state.checkins[goalId]?.has(periodKey));
   },
 };
